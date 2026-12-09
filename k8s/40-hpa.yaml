@@ -1,0 +1,24 @@
+# Horizontal Pod Autoscaler: adds/removes backend pods to keep average CPU at
+# ~60% of the *requested* CPU (100m). Requires metrics-server (built into k3s/AKS).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: backend
+  namespace: clipstream
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: backend
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60   # demo-friendly; production would use ~300s

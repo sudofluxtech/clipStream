@@ -1,0 +1,19 @@
+# Non-secret configuration. Secrets (DB URL, storage, AI keys) are created with
+# `kubectl create secret` - see docs/DEPLOYMENT.md - and are never committed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: clipstream
+data:
+  DJANGO_DEBUG: "0"
+  # Replace with your VM's public IP / DNS name (comma-separated list).
+  DJANGO_ALLOWED_HOSTS: "REPLACE_WITH_VM_PUBLIC_IP,localhost"
+  CORS_ALLOWED_ORIGINS: "http://REPLACE_WITH_VM_PUBLIC_IP"
+  AZURE_STORAGE_CONTAINER: "media"
+  NUM_PROXIES: "2"
+  GUNICORN_WORKERS: "2"
+  GUNICORN_THREADS: "4"
+  DB_CONN_MAX_AGE: "60"
+  THROTTLE_ANON: "100000/min"
+  THROTTLE_USER: "100000/min"

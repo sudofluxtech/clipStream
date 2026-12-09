@@ -1,0 +1,61 @@
+# Django API: Deployment (desired state = N identical stateless pods) + Service
+# (stable virtual IP that load-balances across healthy pods).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: clipstream
+  labels: { app: backend }
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels: { app: backend }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1        # start one new pod before removing an old one
+      maxUnavailable: 0  # zero-downtime updates
+  template:
+    metadata:
+      labels: { app: backend }
+    spec:
+      imagePullSecrets:
+        - name: acr-pull
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: api
+          # Replace <ACR_NAME> and the tag (or use `kubectl set image`).
+          image: <ACR_NAME>.azurecr.io/clipstream-api:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef: { name: backend-config }
+            - secretRef: { name: backend-secrets }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }   # used by the scheduler and the HPA
+            limits: { cpu: 500m, memory: 512Mi }     # a runaway pod cannot starve the node
+          readinessProbe:      # only receive traffic when the DB is reachable
+            httpGet: { path: /api/health/ready/, port: 8000 }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:       # restart the container if the process hangs
+            httpGet: { path: /api/health/, port: 8000 }
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            failureThreshold: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: clipstream
+spec:
+  selector: { app: backend }
+  ports:
+    - port: 8000
+      targetPort: 8000
