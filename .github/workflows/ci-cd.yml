@@ -80,7 +80,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           az bicep install
-          for file in infra/*.bicep; do echo "== $file"; az bicep build --file "$file" --stdout > /dev/null; done
+          mkdir -p compiled
+          for file in infra/*.bicep; do echo "== $file"; az bicep build --file "$file" --outdir compiled; done
+      - uses: actions/upload-artifact@v4   # ARM templates, for a preview from any machine
+        with: { name: arm-templates, path: compiled, retention-days: 14 }
 
   full-stack-test:
     name: Full stack in Docker - ${{ matrix.scenario }}

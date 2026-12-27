@@ -2,7 +2,7 @@
 // API error payloads into readable messages.
 
 // "/api" (same origin, via the Nginx proxy) or a full URL such as
-// https://<app>.azurewebsites.net/api when hosted on Static Web Apps.
+// https://<app>.azurewebsites.net/api when the site and API have different addresses.
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 const TOKENS_KEY = 'clipstream.tokens'
 
