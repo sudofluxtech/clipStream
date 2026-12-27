@@ -10,7 +10,7 @@ tested and deployed by GitHub Actions.
 | University VM (Docker) | Local demonstration of the whole system, load generator |
 
 ```
-Browser ──► Static Web Apps (React)
+Browser ──► Azure Web App: website (React files served by Nginx)
    ├─ HTTPS + JWT ─► Azure Web App: FastAPI container ─► Cosmos DB for NoSQL
    │                        │ sends job
    │                        ▼
@@ -29,7 +29,7 @@ If there is a policy such as *Allowed locations*, list its regions and pick one 
 az policy assignment show --name <name> --query parameters -o json
 ```
 ```bash
-export LOCATION=uksouth        # or a region from that list
+export LOCATION=francecentral  # one region from that list
 export RG=rg-clipstream
 for p in Microsoft.App Microsoft.Web Microsoft.DocumentDB Microsoft.Storage Microsoft.ContainerRegistry \
          Microsoft.OperationalInsights Microsoft.Insights Microsoft.CognitiveServices Microsoft.ManagedIdentity; do
@@ -50,9 +50,9 @@ git clone https://github.com/sudofluxtech/clipStream.git && cd clipStream
 az group create -n $RG -l $LOCATION
 
 # Preview: read the list of resources before creating anything
-az deployment group what-if -g $RG -f infra/foundation.bicep -p planSku=P0v3
+az deployment group what-if -g $RG -f infra/foundation.bicep -p location=$LOCATION planSku=P0v3
 
-az deployment group create -g $RG -n foundation -f infra/foundation.bicep -p planSku=P0v3
+az deployment group create -g $RG -n foundation -f infra/foundation.bicep -p location=$LOCATION planSku=P0v3
 az appservice plan update -g $RG -n plan-clipstream --sku B1      # straight back to the cheap size
 ```
 Why P0v3 first? Some Azure hardware cannot run P0v3 later. Starting there guarantees that the autoscaling
@@ -62,7 +62,6 @@ experiment in section 6 will work.
 |---|---|
 | Free tier already used | `-p cosmosFreeTier=false` (then 1000 RU/s is billed, so check the price first) |
 | `CognitiveServices`, or Responsible AI terms | `-p enableAi=false` (the app works without AI) |
-| Location not allowed for `staticSites` | `-p websiteLocation=<another allowed value>` |
 | `P0v3` not available, or quota | use `planSku=B1` and skip autoscaling, or choose another region |
 
 📸 **Evidence:** the what-if output and the resource group overview.
@@ -77,22 +76,18 @@ On GitHub: **Settings → Secrets and variables → Actions**.
 
 | Tab | Name | Value |
 |---|---|---|
-| Variables | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_NAME`, `RESOURCE_GROUP`, `API_BASE_URL` | from the output above |
+| Variables | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ACR_NAME`, `RESOURCE_GROUP`, `LOCATION`, `API_BASE_URL` | from the output above |
 | Variables | `ENABLE_AI` | `false` only if you used `enableAi=false` |
 | Variables | `AZURE_DEPLOY` | `true` – this switches deployment on |
 | Secrets | `JWT_SECRET` | output of `openssl rand -hex 32` |
-| Secrets | `SWA_DEPLOYMENT_TOKEN` | output of the command below |
 
-```bash
-az staticwebapp secrets list -g $RG -n <WEBSITE_NAME> --query properties.apiKey -o tsv
-```
-Never paste the two secrets into a chat, a slide or a screenshot.
+Never paste the secret into a chat, a slide or a screenshot.
 
 ## 4. Deploy
 
-Merge to `main`, or open **Actions → CI/CD → Run workflow** on `main`. The jobs test the code, build two
-images tagged with the commit SHA, deploy `infra/apps.bicep`, wait until the new version answers, and publish
-the website.
+Merge to `main`, or open **Actions → CI/CD → Run workflow** on `main`. The jobs test the code, build three
+images tagged with the commit SHA (API, worker, website), deploy `infra/apps.bicep`, and wait until the new
+version answers.
 
 ✅ **Check:** open `WEBSITE_URL`, register, upload a short MP4 and watch *Processing…* change to the published
 video. Or run the automatic check (Python 3, any machine):
@@ -138,7 +133,7 @@ Lab VMs may be wiped after a session: push code to GitHub and copy your screensh
 ## 6. Scaling experiments
 
 ```bash
-WEBAPP=$(az webapp list -g $RG --query "[0].name" -o tsv)
+WEBAPP=$(az webapp list -g $RG --query "[?starts_with(name, 'app-')].name" -o tsv)
 az webapp config appsettings set -g $RG -n $WEBAPP --settings RATE_LIMIT_ENABLED=false -o none
 ```
 Upload at least 12 videos, so that the feed has a second page. Then, on the VM:
@@ -191,7 +186,7 @@ traces
 
 | Resource | Billing |
 |---|---|
-| Web App plan | per hour, even when idle or stopped; B1 is the cheap setting |
+| Web App plan | per hour, even when idle or stopped; B1 is the cheap setting. The API and website share it, so they also scale together |
 | Container registry | per day |
 | Cosmos DB | free within 1000 RU/s and 25 GB on a free-tier account |
 | Worker | only while jobs are processed (scales to zero) |

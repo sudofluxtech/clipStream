@@ -29,9 +29,6 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = {
 resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-05-15' existing = {
   name: 'cosmos-clipstream-${suffix}'
 }
-resource website 'Microsoft.Web/staticSites@2023-12-01' existing = {
-  name: 'swa-clipstream-${suffix}'
-}
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' existing = {
   name: 'plan-clipstream'
 }
@@ -43,6 +40,9 @@ resource insights 'Microsoft.Insights/components@2020-02-02' existing = {
 }
 resource apiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: 'id-clipstream-api'
+}
+resource webIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
+  name: 'id-clipstream-web'
 }
 resource workerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: 'id-clipstream-worker'
@@ -89,12 +89,45 @@ resource api 'Microsoft.Web/sites@2023-12-01' = {
         { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'false' }
         { name: 'WEB_CONCURRENCY', value: '2' }
         { name: 'JWT_SECRET', value: jwtSecret }
-        { name: 'CORS_ALLOWED_ORIGINS', value: 'https://${website.properties.defaultHostname}' }
+        { name: 'CORS_ALLOWED_ORIGINS', value: 'https://web-clipstream-${suffix}.azurewebsites.net' }
         { name: 'TRUSTED_PROXIES', value: '1' }
         { name: 'RATE_LIMIT_ENABLED', value: string(rateLimitEnabled) }
         { name: 'APP_VERSION', value: imageTag }
         { name: 'OTEL_SERVICE_NAME', value: 'clipstream-api' }
       ])
+    }
+  }
+}
+
+// ---- Website: the built React files served by Nginx, in a second Web App on the same plan ----
+// Static Web Apps would suit this better, but student subscriptions may not allow any of its regions.
+resource web 'Microsoft.Web/sites@2023-12-01' = {
+  name: 'web-clipstream-${suffix}'
+  location: location
+  kind: 'app,linux,container'
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${webIdentity.id}': {} }
+  }
+  properties: {
+    serverFarmId: plan.id
+    httpsOnly: true
+    clientAffinityEnabled: false
+    siteConfig: {
+      linuxFxVersion: 'DOCKER|${registryServer}/clipstream-web:${imageTag}'
+      acrUseManagedIdentityCreds: true
+      acrUserManagedIdentityID: webIdentity.properties.clientId
+      alwaysOn: true
+      healthCheckPath: '/healthz'
+      ftpsState: 'Disabled'
+      minTlsVersion: '1.2'
+      http20Enabled: true
+      appSettings: [
+        { name: 'WEBSITES_PORT', value: '80' }
+        { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'false' }
+        // The browser calls the API's own address, so the proxy inside this image is not used here.
+        { name: 'BACKEND_UPSTREAM', value: '127.0.0.1:9' }
+      ]
     }
   }
 }
@@ -210,3 +243,4 @@ resource reconcile 'Microsoft.App/jobs@2025-01-01' = {
 }
 
 output apiUrl string = 'https://${api.properties.defaultHostName}'
+output websiteUrl string = 'https://${web.properties.defaultHostName}'

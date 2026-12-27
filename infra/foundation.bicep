@@ -3,12 +3,8 @@
 // The pipeline then deploys infra/apps.bicep and needs no right to change permissions.
 targetScope = 'resourceGroup'
 
-@description('Region for everything except the static website.')
+@description('Region for all resources. Student subscriptions allow only a few.')
 param location string = resourceGroup().location
-
-@description('Static Web Apps exists in only a few regions. The site itself is served globally.')
-@allowed(['westeurope', 'westus2', 'centralus', 'eastus2', 'eastasia'])
-param websiteLocation string = 'westeurope'
 
 @description('GitHub repository allowed to deploy, exactly as GitHub spells it (case-sensitive).')
 param githubRepository string = 'sudofluxtech/clipStream'
@@ -23,6 +19,7 @@ param enableAi bool = true
 param planSku string = 'B1'
 
 var suffix = take(uniqueString(resourceGroup().id), 8)
+var websiteUrl = 'https://web-clipstream-${suffix}.azurewebsites.net'
 var roles = {
   acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
   blobContributor: 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
@@ -39,6 +36,11 @@ resource apiIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-3
 
 resource workerIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: 'id-clipstream-worker'
+  location: location
+}
+
+resource webIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: 'id-clipstream-web'
   location: location
 }
 
@@ -65,14 +67,6 @@ resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   properties: { adminUserEnabled: false }
 }
 
-// ---- Website ----
-resource website 'Microsoft.Web/staticSites@2023-12-01' = {
-  name: 'swa-clipstream-${suffix}'
-  location: websiteLocation
-  sku: { name: 'Free', tier: 'Free' }
-  properties: {}
-}
-
 // ---- Storage: private videos and thumbnails, plus the job queues ----
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   name: 'stclipstream${suffix}'
@@ -92,7 +86,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
       cors: {
         corsRules: [
           {
-            allowedOrigins: ['https://${website.properties.defaultHostname}']
+            allowedOrigins: [websiteUrl]
             allowedMethods: ['GET', 'HEAD', 'PUT', 'OPTIONS']
             allowedHeaders: ['*']
             exposedHeaders: ['*']
@@ -190,6 +184,16 @@ resource pullImages 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   }
 ]
 
+resource webPullsImages 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  name: guid(registry.id, 'web', roles.acrPull)
+  scope: registry
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.acrPull)
+    principalId: webIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
 resource useBlobs 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for identity in ['api', 'worker']: {
     name: guid(storage.id, identity, roles.blobContributor)
@@ -262,7 +266,7 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
   properties: { Application_Type: 'web', WorkspaceResourceId: logs.id }
 }
 
-// ---- Compute for the API ----
+// ---- Compute shared by the API and the website ----
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: 'plan-clipstream'
   location: location
@@ -295,5 +299,5 @@ output AZURE_SUBSCRIPTION_ID string = subscription().subscriptionId
 output ACR_NAME string = registry.name
 output RESOURCE_GROUP string = resourceGroup().name
 output API_BASE_URL string = 'https://app-clipstream-${suffix}.azurewebsites.net/api'
-output WEBSITE_NAME string = website.name
-output WEBSITE_URL string = 'https://${website.properties.defaultHostname}'
+output LOCATION string = location
+output WEBSITE_URL string = websiteUrl

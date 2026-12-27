@@ -9,7 +9,7 @@ Azure Container Apps · Azure AI · Docker · Bicep · GitHub Actions
 ## How it works
 
 ```
-Browser ──► Static Web Apps (React)
+Browser ──► Azure Web App (React files served by Nginx)
    ├─ HTTPS + JWT ─► Azure Web App: stateless FastAPI (1–N instances) ─► Cosmos DB for NoSQL
    │                        │ sends job
    │                        ▼
@@ -107,4 +107,6 @@ Settings are environment variables, listed in `backend/app/config.py`. Deploymen
 - One quality level: no transcoding, adaptive streaming or CDN.
 - Rate limits are counted per process, not across replicas.
 - Tokens cannot be revoked before they expire, and email addresses are not verified.
+- The website and API share one Web App plan, so they scale together. Static Web Apps would separate them, but it is not
+  available in the regions this student subscription allows.
 - One region: replicas survive an instance failure, not the loss of the region.
