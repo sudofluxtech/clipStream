@@ -6,8 +6,8 @@ targetScope = 'resourceGroup'
 @description('Region for all resources. Student subscriptions allow only a few.')
 param location string = resourceGroup().location
 
-@description('GitHub repository allowed to deploy, exactly as GitHub spells it (case-sensitive).')
-param githubRepository string = 'sudofluxtech/clipStream'
+@description('GitHub repository allowed to deploy, as owner@ownerId/name@repositoryId (case-sensitive).')
+param githubRepository string = 'sudofluxtech@251662730/clipStream@1489155056'
 
 @description('Only one Cosmos DB account per subscription can use the free tier.')
 param cosmosFreeTier bool = true
