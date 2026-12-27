@@ -29,7 +29,7 @@ If there is a policy such as *Allowed locations*, list its regions and pick one 
 az policy assignment show --name <name> --query parameters -o json
 ```
 ```bash
-export LOCATION=francecentral  # one region from that list
+export LOCATION=italynorth     # one region from that list (this one also had Web App quota on 27 Dec 2026)
 export RG=rg-clipstream
 for p in Microsoft.App Microsoft.Web Microsoft.DocumentDB Microsoft.Storage Microsoft.ContainerRegistry \
          Microsoft.OperationalInsights Microsoft.Insights Microsoft.CognitiveServices Microsoft.ManagedIdentity; do
