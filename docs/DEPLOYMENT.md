@@ -99,6 +99,20 @@ video. Or run the automatic check (Python 3, any machine):
 ```bash
 python3 scripts/smoke_test.py https://<app>.azurewebsites.net --video clip.mp4
 ```
+**Let yourself see the data.** Account keys are switched off, so even the subscription owner needs a read role to
+open blobs, queue messages and database items in the portal:
+```bash
+ME=$(az ad signed-in-user show --query id -o tsv)
+STORAGE_ID=$(az storage account list -g $RG --query "[0].id" -o tsv)
+COSMOS=$(az cosmosdb list -g $RG --query "[0].name" -o tsv)
+for role in "Storage Blob Data Reader" "Storage Queue Data Reader"; do
+  az role assignment create --assignee-object-id $ME --assignee-principal-type User --role "$role" --scope $STORAGE_ID
+done
+az cosmosdb sql role assignment create -g $RG -a $COSMOS --scope "/" --principal-id $ME \
+  --role-definition-id 00000000-0000-0000-0000-000000000001      # built-in Data Reader
+```
+Wait a few minutes, then choose **Microsoft Entra** sign-in if the portal offers a choice of access method.
+
 📸 **Evidence:** the green pipeline; registry tags; Web App overview; in Cosmos DB *Data Explorer* a video
 item with its like and comment under the same `videoId`; the blob; the worker's log.
 
