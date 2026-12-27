@@ -89,7 +89,8 @@ export default function ProfilePage() {
               <div className="tile-placeholder">▶</div>
             )}
             <span className="tile-caption">
-              {video.is_flagged ? '⚠ ' : ''}
+              {video.is_flagged || video.status === 'failed' ? '⚠ ' : ''}
+              {video.status === 'processing' ? '⏳ ' : ''}
               {video.title} · ♥ {video.like_count}
             </span>
           </Link>

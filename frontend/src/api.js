@@ -1,8 +1,8 @@
 // Thin API client: adds the JWT, refreshes it once on 401, and turns
-// Django REST Framework error payloads into readable messages.
+// API error payloads into readable messages.
 
 // "/api" (same origin, via the Nginx proxy) or a full URL such as
-// https://clipstream-api.<region>.azurecontainerapps.io/api when hosted on Static Web Apps.
+// https://<app>.azurewebsites.net/api when hosted on Static Web Apps.
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 const TOKENS_KEY = 'clipstream.tokens'
 
