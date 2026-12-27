@@ -137,8 +137,8 @@ resource worker 'Microsoft.App/containerApps@2025-01-01' = {
       registries: workerRegistries
       secrets: enableAi
         ? [
-            { name: 'language-key', value: language.listKeys().key1 }
-            { name: 'vision-key', value: vision.listKeys().key1 }
+            { name: 'language-key', value: language!.listKeys().key1 }
+            { name: 'vision-key', value: vision!.listKeys().key1 }
           ]
         : []
     }
@@ -153,9 +153,9 @@ resource worker 'Microsoft.App/containerApps@2025-01-01' = {
             workerSettings,
             enableAi
               ? [
-                  { name: 'AZURE_LANGUAGE_ENDPOINT', value: language.properties.endpoint }
+                  { name: 'AZURE_LANGUAGE_ENDPOINT', value: language!.properties.endpoint }
                   { name: 'AZURE_LANGUAGE_KEY', secretRef: 'language-key' }
-                  { name: 'AZURE_VISION_ENDPOINT', value: vision.properties.endpoint }
+                  { name: 'AZURE_VISION_ENDPOINT', value: vision!.properties.endpoint }
                   { name: 'AZURE_VISION_KEY', secretRef: 'vision-key' }
                 ]
               : []

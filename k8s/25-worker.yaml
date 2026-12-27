@@ -1,0 +1,30 @@
+# Queue worker: no Service, because nothing connects to it. Scale by hand, or by queue length with KEDA.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: clipstream
+  labels: { app: worker }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      imagePullSecrets:
+        - name: acr-pull
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: worker
+          image: <ACR_NAME>.azurecr.io/clipstream-worker:latest
+          envFrom:
+            - configMapRef: { name: backend-config }
+            - secretRef: { name: backend-secrets }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 768Mi }

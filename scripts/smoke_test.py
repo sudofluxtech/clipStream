@@ -88,7 +88,8 @@ def main():
     while item["status"] == "processing" and time.monotonic() - started < options.wait:
         time.sleep(1)
         _, item = send("GET", path, token=token)
-    check("worker published it", item["status"] == "ready", f"{time.monotonic() - started:.1f} s {item['processing_error']}")
+    took = f"{time.monotonic() - started:.1f} s"
+    check("worker published it", item["status"] == "ready", f"{took} {item['processing_error']}")
 
     status, picture, _ = call("GET", item["thumbnail_url"])
     check("thumbnail is a JPEG", status == 200 and picture[:2] == b"\xff\xd8", f"{len(picture)} bytes")

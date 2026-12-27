@@ -27,7 +27,6 @@ from azure.cosmos.exceptions import (
 from .config import Settings
 from .observability import record_cosmos_response
 
-
 USERNAME = re.compile(r"[A-Za-z0-9_.-]{3,30}")
 
 

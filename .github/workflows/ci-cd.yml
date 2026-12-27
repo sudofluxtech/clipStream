@@ -19,8 +19,16 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  lint:
+    name: Backend - lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: pipx run "ruff>=0.6,<1" check --config backend/pyproject.toml backend scripts loadtests
+
   backend-tests:
-    name: Backend - lint and test
+    name: Backend - test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -42,8 +50,6 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: pip install -r requirements-dev.txt
-      - name: Lint (ruff)
-        run: ruff check . ../scripts ../loadtests
       - name: Wait for the Cosmos DB emulator
         run: timeout 120 sh -c 'until curl -fs http://localhost:8080/ready; do sleep 2; done'
       - name: Test against the Cosmos DB emulator
@@ -111,7 +117,7 @@ jobs:
   build-and-push:
     name: Build and push images
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AZURE_DEPLOY == 'true'
-    needs: [backend-tests, frontend-tests, infrastructure-lint, full-stack-test]
+    needs: [lint, backend-tests, frontend-tests, infrastructure-lint, full-stack-test]
     runs-on: ubuntu-latest
     environment: production
     permissions: { id-token: write, contents: read }

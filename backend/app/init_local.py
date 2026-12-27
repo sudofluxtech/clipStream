@@ -11,11 +11,11 @@ from .storage import BlobStorage
 from .store import Store
 
 
-async def main(timeout: float = 120) -> None:
+async def main(patience_seconds: float = 120) -> None:
     settings = get_settings()
     if not settings.cosmos_emulator:
         raise SystemExit("Refusing to run: COSMOS_EMULATOR is not set, so this may be a real account.")
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + patience_seconds
     while True:  # the emulators need some time to start
         store, storage, queue = Store(settings), BlobStorage(settings), JobQueue(settings)
         try:

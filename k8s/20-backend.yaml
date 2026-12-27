@@ -1,4 +1,4 @@
-# Django API: Deployment (desired state = N identical stateless pods) + Service
+# FastAPI: Deployment (desired state = N identical stateless pods) + Service
 # (stable virtual IP that load-balances across healthy pods).
 apiVersion: apps/v1
 kind: Deployment
