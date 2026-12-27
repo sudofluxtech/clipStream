@@ -133,10 +133,13 @@ resource web 'Microsoft.Web/sites@2023-12-01' = {
 }
 
 // ---- Worker: Azure Container Apps, scaled by queue length ----
-resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = {
+resource environment 'Microsoft.App/managedEnvironments@2026-07-01' = {
   name: 'cae-clipstream'
   location: location
   properties: {
+    // Without this, Azure creates an Express environment, which does not support scheduled jobs.
+    environmentMode: 'WorkloadProfiles'
+    workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {

@@ -1,6 +1,6 @@
 # ClipStream CI/CD
 #   every push and pull request : lint, tests, Bicep validation, full-stack test in Docker
-#   main (when AZURE_DEPLOY is 'true') : build images -> registry -> deploy with Bicep -> verify
+#   main (when AZURE_DEPLOY is 'true') : build images -> registry -> deploy with Bicep -> verify -> live test
 # Azure sign-in uses OpenID Connect, so no Azure password is stored in GitHub.
 name: CI/CD
 
@@ -193,3 +193,20 @@ jobs:
             sleep 10
           done
           echo "The new version did not become healthy. Roll back by re-running the last good workflow run."; exit 1
+
+  live-test:
+    name: Live test - real upload to playback on Azure
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create a real test video
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg > /dev/null
+          ffmpeg -v error -f lavfi -i testsrc=duration=4:size=360x640:rate=24 -pix_fmt yuv420p clip.mp4
+      - name: Upload, process, like, comment, play, delete
+        run: |
+          api="${{ vars.API_BASE_URL }}"
+          # The worker scales from zero, so its first job can take a few minutes.
+          python3 scripts/smoke_test.py "${api%/api}" --video clip.mp4 --wait 420

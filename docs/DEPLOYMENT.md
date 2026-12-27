@@ -197,7 +197,7 @@ After your marks are released: `az group delete -n $RG` deletes everything, perm
 
 | Symptom | Likely cause and fix |
 |---|---|
-| `azure/login` fails, *no matching federated identity* | The error prints the subject GitHub sent. Redeploy the foundation with `-p githubRepository=<owner/name exactly as shown>` |
+| `azure/login` fails, *no matching federated identity* | The error prints the subject GitHub sent. Redeploy the foundation with `-p githubRepository=<the text between "repo:" and ":environment", exactly as shown>` |
 | Web App shows *Application Error* | Portal → Web App → **Log stream**. A role granted minutes ago may not be active yet: wait 10 minutes and restart |
 | `/api/health/ready/` returns 503 | The API cannot reach Cosmos DB; check its role assignment and `COSMOS_ENDPOINT` |
 | Upload fails with a CORS message | The site address differs from the one in Blob Storage → *Resource sharing (CORS)* |
