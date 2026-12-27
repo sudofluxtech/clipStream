@@ -66,8 +66,8 @@ This uses Microsoft's local emulators, so it needs no Azure account.
 GitHub Actions runs all of these on every push:
 - API tests against a **real Cosmos DB emulator**, plus unit tests for the worker, security and AI code
 - Frontend tests and production build, and Bicep validation
-- The full stack in Docker: two API replicas, a real video from upload to playback, then recovery after stopping the
-  worker and killing a replica
+- The full stack in Docker: a real video from upload to playback with two API replicas, and (in a parallel job)
+  recovery after stopping the worker and killing a replica
 
 `scripts/smoke_test.py` runs the same end-to-end check against any deployment. Load tests are in `loadtests/`.
 

@@ -25,7 +25,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: pipx run "ruff>=0.6,<1" check --config backend/pyproject.toml backend scripts loadtests
+      - run: pipx run "ruff>=0.6,<1" check . ../scripts ../loadtests
+        working-directory: backend
 
   backend-tests:
     name: Backend - test
@@ -82,9 +83,13 @@ jobs:
           for file in infra/*.bicep; do echo "== $file"; az bicep build --file "$file" --stdout > /dev/null; done
 
   full-stack-test:
-    name: Full stack in Docker - 2 API replicas, worker, upload to playback
+    name: Full stack in Docker - ${{ matrix.scenario }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [user journey, failure recovery]
     steps:
       - uses: actions/checkout@v4
       - name: Start the system
@@ -95,16 +100,20 @@ jobs:
             -pix_fmt yuv420p -movflags frag_keyframe+empty_moov -f mp4 pipe:1 > clip.mp4
           ls -l clip.mp4
       - name: Upload, process, like, comment, play, delete
+        if: matrix.scenario == 'user journey'
         run: python3 scripts/smoke_test.py http://localhost:8080 --video clip.mp4 --instances 2
       - name: Repair job runs
+        if: matrix.scenario == 'user journey'
         run: docker compose run --rm -T --no-deps worker python -m app.reconcile
       - name: Recovery - the worker is stopped, jobs wait in the queue, processing resumes
+        if: matrix.scenario == 'failure recovery'
         run: |
           docker compose stop worker
           (sleep 15; docker compose start worker) &
           python3 scripts/smoke_test.py http://localhost:8080 --video clip.mp4
           wait
       - name: Recovery - one API replica is killed, the other keeps serving
+        if: matrix.scenario == 'failure recovery'
         run: |
           docker kill "$(docker compose ps -q api | head -1)"
           sleep 12   # Nginx re-checks which replicas exist every 10 s
@@ -152,11 +161,11 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - name: Preview the changes (what-if)
+      - name: Preview the changes (what-if, names only because these logs are public)
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
-          az deployment group what-if -g "$GROUP" -f infra/apps.bicep \
+          az deployment group what-if -g "$GROUP" -f infra/apps.bicep --result-format ResourceIdOnly \
             -p imageTag="${{ github.sha }}" jwtSecret="$JWT_SECRET" enableAi="${{ vars.ENABLE_AI || 'true' }}"
       - name: Deploy
         env:
