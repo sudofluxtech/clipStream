@@ -1,13 +1,14 @@
 [tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "config.test_settings"
-python_files = ["test_*.py"]
 testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
 addopts = "-q"
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = ["*/migrations/*"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B"]
+select = ["E", "F", "W", "B", "I", "ASYNC"]
+# FastAPI declares dependencies as default arguments.
+ignore = ["B008"]

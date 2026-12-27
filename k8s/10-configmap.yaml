@@ -1,19 +1,17 @@
-# Non-secret configuration. Secrets (DB URL, storage, AI keys) are created with
-# `kubectl create secret` - see docs/DEPLOYMENT.md - and are never committed.
+# Optional topology for comparison with the PaaS deployment (see README). Not part of the pipeline.
+# Outside Azure there is no managed identity, so the keys go into a Secret, never into Git:
+#   kubectl -n clipstream create secret generic backend-secrets --from-literal=JWT_SECRET=... \
+#     --from-literal=COSMOS_KEY=... --from-literal=AZURE_STORAGE_CONNECTION_STRING=...
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: backend-config
   namespace: clipstream
 data:
-  DJANGO_DEBUG: "0"
-  # Replace with your VM's public IP / DNS name (comma-separated list).
-  DJANGO_ALLOWED_HOSTS: "REPLACE_WITH_VM_PUBLIC_IP,localhost"
+  COSMOS_ENDPOINT: "https://REPLACE_WITH_COSMOS_ACCOUNT.documents.azure.com:443/"
+  COSMOS_DATABASE: "clipstream"
+  # Replace with your VM's public IP / DNS name.
   CORS_ALLOWED_ORIGINS: "http://REPLACE_WITH_VM_PUBLIC_IP"
   AZURE_STORAGE_CONTAINER: "media"
-  NUM_PROXIES: "2"
-  GUNICORN_WORKERS: "2"
-  GUNICORN_THREADS: "4"
-  DB_CONN_MAX_AGE: "60"
-  THROTTLE_ANON: "100000/min"
-  THROTTLE_USER: "100000/min"
+  TRUSTED_PROXIES: "2"
+  WEB_CONCURRENCY: "1"

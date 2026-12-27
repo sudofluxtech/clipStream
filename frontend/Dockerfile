@@ -12,8 +12,8 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm test && npm run build
 
 FROM nginx:1.27-alpine
-# Where Nginx forwards /api, /admin and /static (host:port).
-ENV BACKEND_UPSTREAM=backend:8000
+# Where Nginx forwards /api (host:port).
+ENV BACKEND_UPSTREAM=api:8000
 # Makes the image's entrypoint export NGINX_LOCAL_RESOLVERS (DNS server from /etc/resolv.conf).
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
 COPY nginx.conf /etc/nginx/templates/default.conf.template

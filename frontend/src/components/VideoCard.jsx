@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import LikeButton from './LikeButton.jsx'
+import ProcessingStatus from './ProcessingStatus.jsx'
 
 // Feed item. Like TikTok, a video plays (muted) when mostly visible and pauses
 // when scrolled away; preload="metadata" avoids downloading every video up front.
@@ -23,6 +24,7 @@ export default function VideoCard({ video, onChange }) {
 
   return (
     <article className="video-card">
+      <ProcessingStatus video={video} />
       <video
         ref={ref}
         src={video.video_url}

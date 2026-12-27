@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, uploadToBlob } from '../api.js'
-import { MAX_VIDEO_SECONDS, captureThumbnail, formatBytes, validateVideoFile } from '../media.js'
+import { MAX_VIDEO_SECONDS, formatBytes, readDuration, validateVideoFile } from '../media.js'
 
 // Upload flow (Valet Key pattern):
-//  1. ask the API for short-lived SAS upload URLs
-//  2. PUT the video + thumbnail directly to Azure Blob Storage (API never sees the bytes)
-//  3. tell the API the upload finished; it verifies the blob and runs AI analysis
+//  1. ask the API for a short-lived SAS upload URL
+//  2. PUT the video directly to Azure Blob Storage (the API never sees the bytes)
+//  3. tell the API the upload finished; a background worker then makes the thumbnail and publishes it
 export default function UploadPage() {
   const navigate = useNavigate()
   const [file, setFile] = useState(null)
@@ -39,13 +39,8 @@ export default function UploadPage() {
     setProgress(0)
     try {
       setStatus('Reading video…')
-      let thumbnail = null
-      try {
-        thumbnail = await captureThumbnail(file)
-      } catch {
-        thumbnail = null // upload still works without a thumbnail
-      }
-      if (thumbnail?.duration && thumbnail.duration > MAX_VIDEO_SECONDS) {
+      const duration = await readDuration(file)
+      if (duration > MAX_VIDEO_SECONDS) {
         throw new Error(`Videos must be ${MAX_VIDEO_SECONDS / 60} minutes or shorter.`)
       }
 
@@ -57,20 +52,14 @@ export default function UploadPage() {
 
       setStatus('Uploading directly to Azure Blob Storage…')
       await uploadToBlob(urls.video.upload_url, file, file.type, setProgress)
-      if (thumbnail) {
-        setStatus('Uploading thumbnail…')
-        await uploadToBlob(urls.thumbnail.upload_url, thumbnail.blob, 'image/jpeg')
-      }
 
-      setStatus('Saving and analysing with Azure AI…')
+      setStatus('Saving…')
       const video = await api('/videos/', {
         method: 'POST',
         body: {
           title: title.trim(),
           description: description.trim(),
           blob_name: urls.video.blob_name,
-          thumbnail_blob_name: thumbnail ? urls.thumbnail.blob_name : '',
-          duration_seconds: thumbnail?.duration ? Math.round(thumbnail.duration * 10) / 10 : null,
         },
       })
       navigate(`/v/${video.id}`)

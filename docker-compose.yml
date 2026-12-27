@@ -1,73 +1,77 @@
-# Local / VM multi-container environment for ClipStream.
+# The whole system on one machine, using Microsoft's local emulators instead of Azure.
 #
-#   docker compose up -d --build              start everything
-#   docker compose up -d --scale backend=3    run 3 API replicas behind the Nginx proxy (auto-discovered within ~10 s)
-#   docker compose logs -f backend            follow API logs
-#   docker compose down                       stop (add -v to also delete data volumes)
+#   docker compose up -d --build --wait         start everything, then open http://localhost:8080
+#   docker compose up -d --scale api=3          three API replicas behind the Nginx load balancer
+#   docker compose up -d --scale worker=2       two competing queue workers
+#   docker compose logs -f api worker           follow the structured logs
+#   docker compose down -v                      stop and delete the local data
 #
-# Set PUBLIC_HOST in .env to the VM's public IP/DNS name when browsing from another machine.
+# Browsing from another machine? Put that machine's view of this host in .env as PUBLIC_HOST.
 name: clipstream
 
-services:
-  db:
-    image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: clipstream
-      POSTGRES_USER: clipstream
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-localdevpassword}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U clipstream -d clipstream"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+x-app-environment: &app-environment
+  COSMOS_ENDPOINT: http://cosmos:8081
+  # Well-known, publicly documented emulator keys - NOT secrets.
+  COSMOS_KEY: C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==
+  COSMOS_EMULATOR: "1"
+  AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;QueueEndpoint=http://azurite:10001/devstoreaccount1;"
+  AZURE_STORAGE_PUBLIC_URL: http://${PUBLIC_HOST:-localhost}:10000/devstoreaccount1
+  CORS_ALLOWED_ORIGINS: http://${PUBLIC_HOST:-localhost}:8080,http://localhost:8080
 
-  # Azurite = Microsoft's local Azure Blob Storage emulator (same API, same SAS flow).
+services:
+  cosmos:
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
+    command: ["--protocol", "http"]
+
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite
-    command: azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --location /data --skipApiVersionCheck --loose
+    command: azurite --blobHost 0.0.0.0 --queueHost 0.0.0.0 --location /data --skipApiVersionCheck --loose
     ports:
-      - "10000:10000"
+      - "10000:10000"   # the browser uploads and plays videos directly from here
     volumes:
       - azurite:/data
 
-  backend:
-    build: ./backend
+  # Runs once: waits for the emulators, then creates the database, blob container and queues.
+  init:
+    build: { context: ./backend, target: api }
+    command: python -m app.init_local
+    environment: *app-environment
+    depends_on: [cosmos, azurite]
+
+  api:
+    build: { context: ./backend, target: api }
     environment:
-      DJANGO_DEBUG: "1"
-      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-local-dev-only-not-a-real-secret}
-      DJANGO_ALLOWED_HOSTS: ${PUBLIC_HOST:-localhost},localhost,127.0.0.1,backend
-      DATABASE_URL: postgres://clipstream:${POSTGRES_PASSWORD:-localdevpassword}@db:5432/clipstream
-      CORS_ALLOWED_ORIGINS: http://${PUBLIC_HOST:-localhost}:8080
-      # Well-known, publicly documented Azurite development key - NOT a secret.
-      AZURE_STORAGE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;"
-      AZURE_STORAGE_PUBLIC_URL: http://${PUBLIC_HOST:-localhost}:10000/devstoreaccount1
+      <<: *app-environment
+      JWT_SECRET: ${JWT_SECRET:-local-development-only-not-a-real-secret}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-1}
+    depends_on:
+      init: { condition: service_completed_successfully }
+    deploy:
+      resources: { limits: { cpus: "0.5", memory: 384M } }
+    # No host port: the API is reached through the proxy, which is what allows --scale.
+
+  worker:
+    build: { context: ./backend, target: worker }
+    environment:
+      <<: *app-environment
       AZURE_LANGUAGE_ENDPOINT: ${AZURE_LANGUAGE_ENDPOINT:-}
       AZURE_LANGUAGE_KEY: ${AZURE_LANGUAGE_KEY:-}
       AZURE_VISION_ENDPOINT: ${AZURE_VISION_ENDPOINT:-}
       AZURE_VISION_KEY: ${AZURE_VISION_KEY:-}
-      RUN_MIGRATIONS: "1"
-      INIT_STORAGE: "1"
     depends_on:
-      db:
-        condition: service_healthy
-      azurite:
-        condition: service_started
-    # No host port: the API is reached through the frontend proxy, which allows --scale.
+      init: { condition: service_completed_successfully }
+    stop_grace_period: 60s   # let the current job finish
+    deploy:
+      resources: { limits: { cpus: "1.0", memory: 768M } }
 
   frontend:
-    build:
-      context: ./frontend
-      args:
-        VITE_API_BASE_URL: /api
+    build: ./frontend
     environment:
-      BACKEND_UPSTREAM: backend:8000
+      BACKEND_UPSTREAM: api:8000
     ports:
       - "8080:80"
     depends_on:
-      - backend
+      api: { condition: service_healthy }
 
 volumes:
-  pgdata:
   azurite:

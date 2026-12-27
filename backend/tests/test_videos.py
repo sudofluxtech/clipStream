@@ -1,190 +1,224 @@
 import uuid
 
 import pytest
-from django.conf import settings
 
-from videos.models import Comment, Video
+from app.reconcile import reconcile
 
-from .conftest import client_for
-
-pytestmark = pytest.mark.django_db
+MP4 = {"filename": "a.mp4", "content_type": "video/mp4", "size_bytes": 1000}
 
 
-# --- Upload authorisation (Valet Key) -------------------------------------------
-def test_upload_url_requires_authentication(api_client):
-    response = api_client.post(
-        "/api/videos/upload-url/", {"filename": "a.mp4", "content_type": "video/mp4", "size_bytes": 10}
-    )
-    assert response.status_code == 401
+# --- Upload --------------------------------------------------------------------------
+def test_upload_grant_needs_login_and_is_scoped_to_the_user(world):
+    assert world.client.post("/api/videos/upload-url/", json=MP4).status_code == 401
+    alice = world.user()
+    video = alice.post("/api/videos/upload-url/", MP4).json()["video"]
+    assert video["blob_name"].startswith(f"videos/{alice.uid}/") and video["blob_name"].endswith(".mp4")
+    assert "sig=" in video["upload_url"]
 
 
-def test_upload_url_is_scoped_to_user(auth_client, user):
-    response = auth_client.post(
-        "/api/videos/upload-url/",
-        {"filename": "a.mp4", "content_type": "video/mp4", "size_bytes": 1000},
-        format="json",
-    )
-    assert response.status_code == 200
+def test_upload_grant_rejects_bad_type_or_size(world):
+    alice = world.user()
+    assert alice.post("/api/videos/upload-url/", {**MP4, "content_type": "application/x-exe"}).status_code == 400
+    too_big = world.settings.max_video_bytes + 1
+    assert alice.post("/api/videos/upload-url/", {**MP4, "size_bytes": too_big}).status_code == 400
+
+
+def test_registering_checks_the_real_file(world):
+    alice, bob = world.user(), world.user()
+    missing = f"videos/{alice.uid}/{uuid.uuid4().hex}.mp4"
+    assert alice.post("/api/videos/", {"title": "x", "blob_name": missing}).status_code == 400
+    other = f"videos/{bob.uid}/{uuid.uuid4().hex}.mp4"
+    world.storage.add(other)
+    assert alice.post("/api/videos/", {"title": "stolen", "blob_name": other}).status_code == 400
+    assert alice.upload(size=world.settings.max_video_bytes + 1).status_code == 400
+    assert list(world.storage.blobs) == [other]  # the oversized file was removed
+
+
+def test_same_upload_cannot_be_registered_twice(world):
+    alice = world.user()
+    alice.upload()
+    name = next(iter(world.storage.blobs))
+    assert alice.post("/api/videos/", {"title": "again", "blob_name": name}).status_code == 400
+
+
+# --- Asynchronous processing -------------------------------------------------------------
+def test_video_is_published_by_the_worker(world):
+    alice = world.user()
+    response = alice.upload("My clip")
+    assert response.status_code == 202
     body = response.json()
-    assert body["video"]["blob_name"].startswith(f"videos/{user.id}/")
-    assert body["video"]["blob_name"].endswith(".mp4")
-    assert body["thumbnail"]["blob_name"].startswith(f"thumbnails/{user.id}/")
-    assert "sig=" in body["video"]["upload_url"]
+    assert (body["status"], body["thumbnail_url"], body["is_owner"]) == ("processing", None, True)
+    path = f"/api/videos/{body['id']}/"
+    assert world.client.get(path).status_code == 404  # hidden from others until ready
+    assert alice.get(path).status_code == 200
+
+    world.run_jobs()
+    ready = world.client.get(path).json()
+    assert (ready["status"], ready["duration_seconds"]) == ("ready", 12.5)
+    assert "thumbnails/" in ready["thumbnail_url"]
 
 
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"filename": "x.exe", "content_type": "application/x-msdownload", "size_bytes": 10},
-        {"filename": "big.mp4", "content_type": "video/mp4", "size_bytes": settings.MAX_VIDEO_BYTES + 1},
-    ],
-)
-def test_upload_url_rejects_bad_type_or_size(auth_client, payload):
-    assert auth_client.post("/api/videos/upload-url/", payload, format="json").status_code == 400
+def test_processing_does_not_lose_likes_made_meanwhile(world):
+    alice = world.user()
+    video = alice.upload().json()["id"]
+    alice.post(f"/api/videos/{video}/like/")
+    world.run_jobs()
+    assert alice.get(f"/api/videos/{video}/").json()["like_count"] == 1
 
 
-# --- Creating videos --------------------------------------------------------
-def test_create_video_requires_blob_to_exist(auth_client, user):
-    blob = f"videos/{user.id}/{uuid.uuid4().hex}.mp4"
-    response = auth_client.post("/api/videos/", {"title": "Hi", "blob_name": blob}, format="json")
-    assert response.status_code == 400
+def test_duplicate_job_changes_nothing(world):
+    alice = world.user()
+    video = alice.video()
+    before = world.item(video)
+    world.queue.jobs.append({"kind": "video", "video_id": video})
+    world.run_jobs()
+    assert world.item(video)["_etag"] == before["_etag"]
 
 
-def test_create_video_success(auth_client, user, fake_storage):
-    blob = f"videos/{user.id}/{uuid.uuid4().hex}.mp4"
-    fake_storage.add(blob, size=5000)
-    response = auth_client.post(
-        "/api/videos/", {"title": "My clip", "blob_name": blob, "duration_seconds": 12.5}, format="json"
-    )
-    assert response.status_code == 201, response.json()
-    body = response.json()
-    assert body["is_owner"] is True
-    assert body["like_count"] == 0
-    assert body["video_url"].startswith("https://storage.test/")
-    assert Video.objects.get(pk=body["id"]).size_bytes == 5000
+def test_invalid_file_is_marked_failed(world, monkeypatch):
+    from app import media
+
+    async def broken(path):
+        raise media.InvalidMedia("The file is not a readable video.")
+
+    monkeypatch.setattr("app.media.probe_duration", broken)
+    alice = world.user()
+    video = alice.video()
+    body = alice.get(f"/api/videos/{video}/").json()
+    assert body["status"] == "failed" and "readable" in body["processing_error"]
+    assert world.client.get("/api/videos/").json()["results"] == []
 
 
-def test_cannot_register_another_users_blob(auth_client, other_user, fake_storage):
-    blob = f"videos/{other_user.id}/{uuid.uuid4().hex}.mp4"
-    fake_storage.add(blob)
-    response = auth_client.post("/api/videos/", {"title": "Stolen", "blob_name": blob}, format="json")
-    assert response.status_code == 400
+def test_flagged_video_is_only_visible_to_its_author(world, monkeypatch):
+    async def flagged(settings, image):
+        return {"tags": ["outdoor"], "caption": "a beach", "flagged": True}
+
+    monkeypatch.setattr("app.ai.analyze_image", flagged)
+    alice = world.user()
+    video = alice.video()
+    assert world.client.get("/api/videos/").json()["results"] == []
+    body = alice.get(f"/api/videos/{video}/").json()
+    assert body["is_flagged"] is True and body["tags"] == ["outdoor"]
 
 
-def test_oversized_blob_is_rejected_and_deleted(auth_client, user, fake_storage):
-    blob = f"videos/{user.id}/{uuid.uuid4().hex}.mp4"
-    fake_storage.add(blob, size=settings.MAX_VIDEO_BYTES + 1)
-    response = auth_client.post("/api/videos/", {"title": "Huge", "blob_name": blob}, format="json")
-    assert response.status_code == 400
-    assert blob not in fake_storage.blobs
+def test_lost_jobs_are_recovered_and_orphans_removed(world):
+    alice = world.user()
+    world.queue.broken = True
+    response = alice.upload()
+    assert response.status_code == 202  # a queue outage does not fail the upload
+    world.queue.broken = False
+    world.storage.add("videos/x/" + "0" * 32 + ".mp4")  # uploaded, never registered
+
+    settings = world.settings.model_copy(update={"stale_after_minutes": 0})
+    result = world.call(reconcile, settings, world.store, world.storage, world.queue)
+    assert result == {"requeued": 1, "orphans_deleted": 1}
+    world.run_jobs()
+    assert alice.get(f"/api/videos/{response.json()['id']}/").json()["status"] == "ready"
 
 
-def test_image_analysis_tags_and_flags_video(auth_client, api_client, user, fake_storage, monkeypatch):
-    monkeypatch.setattr(
-        "videos.ai.analyze_image", lambda data: {"tags": ["outdoor"], "caption": "a beach", "flagged": True}
-    )
-    uid = uuid.uuid4().hex
-    blob, thumb = f"videos/{user.id}/{uid}.mp4", f"thumbnails/{user.id}/{uid}.jpg"
-    fake_storage.add(blob)
-    fake_storage.add(thumb, size=2000, content_type="image/jpeg")
-    response = auth_client.post(
-        "/api/videos/", {"title": "Beach", "blob_name": blob, "thumbnail_blob_name": thumb}, format="json"
-    )
-    assert response.status_code == 201
-    assert response.json()["tags"] == ["outdoor"]
-    assert response.json()["is_flagged"] is True
-    # Flagged content is hidden from other users.
-    assert api_client.get("/api/videos/").json()["results"] == []
+# --- Feed ------------------------------------------------------------------------------------
+def test_feed_pages_are_complete_and_ordered(world):
+    alice = world.user()
+    created = [alice.video(f"clip {i}") for i in range(12)]
+    seen, path = [], "/videos/?page_size=5"
+    while path:
+        page = world.client.get(f"/api{path}").json()
+        seen += [video["id"] for video in page["results"]]
+        path = page["next"]
+    assert seen == created[::-1]
+    assert world.client.get("/api/videos/?cursor=%27%20OR%201=1").status_code == 400
 
 
-# --- Feed -----------------------------------------------------------------------
-def test_feed_hides_flagged_videos_from_others(api_client, user, make_video):
-    make_video(user, is_flagged=True)
-    make_video(user)
-    assert len(api_client.get("/api/videos/").json()["results"]) == 1
-    assert len(client_for(user).get("/api/videos/").json()["results"]) == 2
+def test_feed_filter_and_likes(world):
+    alice, bob = world.user("alice"), world.user("bob")
+    first, second = alice.video(), bob.video()
+    bob.post(f"/api/videos/{first}/like/")
+    assert [v["id"] for v in world.client.get("/api/videos/?author=Bob").json()["results"]] == [second]
+    liked = {v["id"]: v["liked_by_me"] for v in bob.get("/api/videos/").json()["results"]}
+    assert liked == {first: True, second: False}
 
 
-def test_feed_uses_cursor_pagination(api_client, user, make_video):
-    for i in range(12):
-        make_video(user, title=f"clip {i}")
-    first = api_client.get("/api/videos/").json()
-    assert len(first["results"]) == 10
-    assert first["next"]
-    second = api_client.get(first["next"]).json()
-    assert len(second["results"]) == 2
+# --- Likes and comments -----------------------------------------------------------------------
+def test_like_is_idempotent_and_reversible(world):
+    alice, bob = world.user(), world.user()
+    path = f"/api/videos/{alice.video()}/like/"
+    assert world.client.post(path).status_code == 401
+    assert bob.post(path).json() == {"liked": True, "like_count": 1}
+    assert bob.post(path).json() == {"liked": True, "like_count": 1}
+    assert alice.post(path).json()["like_count"] == 2
+    assert bob.delete(path).json() == {"liked": False, "like_count": 1}
+    assert bob.delete(path).json() == {"liked": False, "like_count": 1}
 
 
-def test_feed_filter_by_author(api_client, user, other_user, make_video):
-    make_video(user)
-    make_video(other_user)
-    results = api_client.get("/api/videos/", {"author": other_user.username}).json()["results"]
-    assert [v["author"] for v in results] == [other_user.username]
+def test_comment_sentiment_is_added_by_the_worker(world, monkeypatch):
+    async def positive(settings, text):
+        return "positive", 0.98
+
+    monkeypatch.setattr("app.ai.analyze_sentiment", positive)
+    alice, bob = world.user(), world.user()
+    path = f"/api/videos/{alice.video()}/comments/"
+    response = bob.post(path, {"text": " Love this! "})
+    assert response.status_code == 201 and response.json()["sentiment"] == "pending"
+    world.run_jobs()
+    comment = world.client.get(path).json()["results"][0]
+    assert (comment["text"], comment["sentiment"], comment["sentiment_score"]) == ("Love this!", "positive", 0.98)
+    assert bob.post(path, {"text": "   "}).status_code == 400
 
 
-# --- Likes ------------------------------------------------------------------------
-def test_like_is_idempotent_and_reversible(other_user, video):
-    client = client_for(other_user)
-    client.post(f"/api/videos/{video.id}/like/")
-    response = client.post(f"/api/videos/{video.id}/like/")
-    assert response.json() == {"liked": True, "like_count": 1}
-    assert client.get(f"/api/videos/{video.id}/").json()["liked_by_me"] is True
-    response = client.delete(f"/api/videos/{video.id}/like/")
-    assert response.json() == {"liked": False, "like_count": 0}
+def test_comment_deletion_rights_and_count(world):
+    alice, bob, stranger = world.user(), world.user(), world.user()
+    video = alice.video()
+    comment = bob.post(f"/api/videos/{video}/comments/", {"text": "hmm"}).json()["id"]
+    assert world.item(video)["comment_count"] == 1
+    assert stranger.delete(f"/api/comments/{comment}/").status_code == 403
+    assert alice.delete(f"/api/comments/{comment}/").status_code == 204  # the video's owner may moderate
+    assert alice.delete(f"/api/comments/{comment}/").status_code == 404
+    assert world.item(video)["comment_count"] == 0
 
 
-def test_like_requires_authentication(api_client, video):
-    assert api_client.post(f"/api/videos/{video.id}/like/").status_code == 401
+def test_comment_pages(world):
+    alice = world.user()
+    path = f"/api/videos/{alice.video()}/comments/"
+    for i in range(22):
+        alice.post(path, {"text": f"c{i}"})
+    first = world.client.get(path).json()
+    second = world.client.get(f"/api{first['next']}").json()
+    assert (len(first["results"]), len(second["results"]), second["next"]) == (20, 2, None)
 
 
-# --- Comments --------------------------------------------------------------------
-def test_comment_stores_sentiment(other_user, video, monkeypatch):
-    monkeypatch.setattr("videos.ai.analyze_sentiment", lambda text: ("positive", 0.98))
-    client = client_for(other_user)
-    response = client.post(f"/api/videos/{video.id}/comments/", {"text": "Love this!"}, format="json")
-    assert response.status_code == 201
-    assert response.json()["sentiment"] == "positive"
-    video.refresh_from_db()
-    assert video.comment_count == 1
-    listing = client.get(f"/api/videos/{video.id}/comments/").json()
-    assert listing["results"][0]["text"] == "Love this!"
+# --- Ownership and deletion --------------------------------------------------------------------
+def test_only_the_owner_can_edit(world):
+    alice, bob = world.user(), world.user()
+    path = f"/api/videos/{alice.video()}/"
+    assert bob.patch(path, {"title": "x"}).status_code == 403
+    assert bob.delete(path).status_code == 403
+    assert alice.patch(path, {"title": "Renamed"}).json()["title"] == "Renamed"
+    assert alice.patch(path, {"title": " "}).status_code == 400
 
 
-def test_comment_rejects_empty_text(other_user, video):
-    response = client_for(other_user).post(f"/api/videos/{video.id}/comments/", {"text": ""}, format="json")
-    assert response.status_code == 400
+def test_delete_removes_files_likes_and_comments(world):
+    alice, bob = world.user(), world.user()
+    video = alice.video()
+    bob.post(f"/api/videos/{video}/like/")
+    comment = bob.post(f"/api/videos/{video}/comments/", {"text": "bye"}).json()["id"]
+    world.run_jobs()
+    assert alice.delete(f"/api/videos/{video}/").status_code == 204
+    assert alice.get(f"/api/videos/{video}/").status_code == 404  # immediately
+    world.run_jobs()
+    assert world.storage.blobs == {}
+    assert world.call(world.store.get_comment, comment) is None
+    assert world.call(world.store.liked_video_ids, bob.uid, [video]) == set()
 
 
-def test_video_owner_can_delete_any_comment(user, other_user, video):
-    comment = Comment.objects.create(video=video, author=other_user, text="hmm")
-    video.comment_count = 1
-    video.save()
-    assert client_for(user).delete(f"/api/comments/{comment.id}/").status_code == 204
-    video.refresh_from_db()
-    assert video.comment_count == 0
+def test_delete_changes_nothing_when_the_queue_is_down(world):
+    alice = world.user()
+    video = alice.video()
+    world.queue.broken = True
+    assert alice.delete(f"/api/videos/{video}/").status_code == 503
+    assert alice.get(f"/api/videos/{video}/").status_code == 200
 
 
-def test_stranger_cannot_delete_comment(user, other_user, make_video, db):
-    from accounts.models import User
-
-    stranger = User.objects.create_user(username="stranger", email="s@example.com", password="S3cure-pass-123!")
-    video = make_video(user)
-    comment = Comment.objects.create(video=video, author=other_user, text="hello")
-    assert client_for(stranger).delete(f"/api/comments/{comment.id}/").status_code == 403
-
-
-# --- Ownership -------------------------------------------------------------------
-def test_only_owner_can_edit_or_delete(user, other_user, video, fake_storage):
-    stranger = client_for(other_user)
-    assert stranger.patch(f"/api/videos/{video.id}/", {"title": "x"}, format="json").status_code == 403
-    assert stranger.delete(f"/api/videos/{video.id}/").status_code == 403
-
-    owner = client_for(user)
-    response = owner.patch(f"/api/videos/{video.id}/", {"title": "Renamed"}, format="json")
-    assert response.status_code == 200
-    assert response.json()["title"] == "Renamed"
-
-    blob = video.blob_name
-    assert owner.delete(f"/api/videos/{video.id}/").status_code == 204
-    assert not Video.objects.filter(pk=video.id).exists()
-    assert blob not in fake_storage.blobs
+@pytest.mark.parametrize("bad", ["1", "x" * 32, "like:abc"])
+def test_malformed_ids_are_not_found(world, bad):
+    assert world.client.get(f"/api/videos/{bad}/").status_code == 404
+    assert world.user().delete(f"/api/comments/{bad}/").status_code == 404

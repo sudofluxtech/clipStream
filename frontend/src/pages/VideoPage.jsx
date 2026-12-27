@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api.js'
 import { useAuth } from '../auth.jsx'
 import LikeButton from '../components/LikeButton.jsx'
+import ProcessingStatus from '../components/ProcessingStatus.jsx'
 import SentimentBadge from '../components/SentimentBadge.jsx'
 
 function Comments({ video, onCountChange }) {
@@ -29,6 +30,25 @@ function Comments({ video, onCountChange }) {
   useEffect(() => {
     load()
   }, [load])
+
+  // The worker adds the sentiment shortly after a comment is posted: check a few times, then stop.
+  const pending = comments.some((c) => c.sentiment === 'pending')
+  useEffect(() => {
+    if (!pending) return undefined
+    let checks = 0
+    const timer = setInterval(async () => {
+      checks += 1
+      if (checks >= 10) clearInterval(timer)
+      try {
+        const page = await api(`/videos/${video.id}/comments/`)
+        const latest = new Map(page.results.map((c) => [c.id, c]))
+        setComments((current) => current.map((c) => latest.get(c.id) || c))
+      } catch {
+        /* the next check may succeed */
+      }
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [pending, video.id])
 
   async function submit(event) {
     event.preventDefault()
@@ -125,6 +145,18 @@ export default function VideoPage() {
       .catch((err) => setError(err.status === 404 ? 'Video not found.' : err.message))
   }, [id])
 
+  // Asynchronous request-reply: poll until the worker has finished with the video.
+  const processing = video?.status === 'processing'
+  useEffect(() => {
+    if (!processing) return undefined
+    const timer = setInterval(() => {
+      api(`/videos/${id}/`)
+        .then(setVideo)
+        .catch(() => {})
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [processing, id])
+
   async function save(event) {
     event.preventDefault()
     try {
@@ -151,6 +183,7 @@ export default function VideoPage() {
   return (
     <article className="video-page">
       {error && <div className="error">{error}</div>}
+      <ProcessingStatus video={video} />
       <video
         className="player"
         src={video.video_url}

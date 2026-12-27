@@ -1,5 +1,4 @@
-// Client-side media helpers: validation (fast feedback; the server re-checks)
-// and thumbnail capture from a video frame (no server-side processing needed).
+// Client-side checks for fast feedback. The API and the worker check everything again.
 
 export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime']
 export const MAX_VIDEO_BYTES = 100 * 1024 * 1024
@@ -20,45 +19,21 @@ export function validateVideoFile(file) {
   return null
 }
 
-export function captureThumbnail(file, atSecond = 1) {
-  return new Promise((resolve, reject) => {
+// Reads the duration in the browser for instant feedback. Resolves to null if the
+// browser cannot tell; the worker always checks the real file again.
+export function readDuration(file) {
+  return new Promise((resolve) => {
     const url = URL.createObjectURL(file)
     const video = document.createElement('video')
-    const cleanup = () => URL.revokeObjectURL(url)
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(new Error('Timed out reading the video'))
-    }, 15000)
-
-    video.preload = 'metadata'
-    video.muted = true
-    video.playsInline = true
-    video.src = url
-    video.onloadedmetadata = () => {
-      const duration = Number.isFinite(video.duration) ? video.duration : atSecond * 2
-      video.currentTime = Math.min(atSecond, duration / 2)
-    }
-    video.onseeked = () => {
-      const scale = Math.min(1, 720 / (video.videoWidth || 720))
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round((video.videoWidth || 720) * scale)
-      canvas.height = Math.round((video.videoHeight || 1280) * scale)
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
-      canvas.toBlob(
-        (blob) => {
-          clearTimeout(timer)
-          cleanup()
-          if (blob) resolve({ blob, duration: Number.isFinite(video.duration) ? video.duration : null })
-          else reject(new Error('Could not create a thumbnail'))
-        },
-        'image/jpeg',
-        0.8,
-      )
-    }
-    video.onerror = () => {
+    const finish = (seconds) => {
       clearTimeout(timer)
-      cleanup()
-      reject(new Error('This browser cannot read the video file'))
+      URL.revokeObjectURL(url)
+      resolve(Number.isFinite(seconds) ? seconds : null)
     }
+    const timer = setTimeout(() => finish(null), 10000)
+    video.preload = 'metadata'
+    video.onloadedmetadata = () => finish(video.duration)
+    video.onerror = () => finish(null)
+    video.src = url
   })
 }
