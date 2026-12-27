@@ -107,6 +107,18 @@ def main():
 
     check("delete", send("DELETE", path, token=token)[0] == 204)
     check("deleted video is gone", send("GET", path, token=token)[0] == 404)
+
+    fake = b"This is a text file pretending to be a video."
+    _, upload = send("POST", "/videos/upload-url/", {**grant, "size_bytes": len(fake)}, token)
+    call("PUT", upload["video"]["upload_url"], headers=blob_headers, raw=fake)
+    _, item = send("POST", "/videos/", {"title": "Fake", "blob_name": upload["video"]["blob_name"]}, token)
+    path, started = f"/videos/{item['id']}/", time.monotonic()
+    while item["status"] == "processing" and time.monotonic() - started < options.wait:
+        time.sleep(1)
+        _, item = send("GET", path, token=token)
+    check("a fake video is rejected", item["status"] == "failed", item["processing_error"])
+    check("and stays private", send("GET", path)[0] == 404)
+    send("DELETE", path, token=token)
     print("All checks passed.")
 
 

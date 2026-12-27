@@ -156,7 +156,7 @@ def application(settings):
 
 async def empty(store):
     for container, key in ((store.users, "id"), (store.videos, "videoId")):
-        rows = [row async for row in container.query_items(f"SELECT c.id, c.{key} FROM c", parameters=[])]
+        rows = [row async for row in container.query_items("SELECT * FROM c", parameters=[])]
         for row in rows:
             await container.delete_item(row["id"], partition_key=row[key])
 

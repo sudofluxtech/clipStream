@@ -28,9 +28,12 @@ def ai_settings():
     )  # fmt: skip
 
 
+REAL_CLIENT = httpx.AsyncClient
+
+
 def respond(monkeypatch, handler):
-    real = httpx.AsyncClient
-    monkeypatch.setattr(ai.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(ai.httpx, "AsyncClient", lambda **kw: REAL_CLIENT(transport=transport, **kw))
 
 
 async def test_sentiment_is_parsed(ai_settings, monkeypatch):
